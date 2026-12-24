@@ -1,7 +1,6 @@
 "use client";
 
 import { useState } from "react";
-import { useRouter } from "next/navigation";
 import type { ScoreConnection } from "@/lib/client/types";
 import { Avatar } from "@/components/ui/Avatar";
 import { Button } from "@/components/ui/Button";
@@ -13,7 +12,6 @@ import { InviteHero, shareInvite } from "@/components/lobby/Lobby";
 import { AddSeatForm, CountUp, HistoryTable, MicroLabel, canControl, hostName, rankOf, standings, useTapGuard } from "./shared";
 
 export function Scorekeeper({ conn }: { conn: ScoreConnection }) {
-  const router = useRouter();
   const [menu, setMenu] = useState(false);
   const [history, setHistory] = useState(false);
   const [confirmUndo, setConfirmUndo] = useState(false);
@@ -23,10 +21,6 @@ export function Scorekeeper({ conn }: { conn: ScoreConnection }) {
   const canUndo = conn.isHost && recorded > 0;
   const enteredNow = game.phase === "playing" ? Object.values(game.entries).filter(Boolean).length : 0;
 
-  function leave() {
-    conn.leave();
-    router.push("/");
-  }
   async function share() {
     setNotice(await shareInvite(conn.code));
   }
@@ -38,12 +32,12 @@ export function Scorekeeper({ conn }: { conn: ScoreConnection }) {
       {game.players.length === 0 && conn.status !== "open" ? (
         <p className="m-auto font-display text-muted">Connecting…</p>
       ) : game.phase === "lobby" ? (
-        <ScoreLobby conn={conn} onToast={setNotice} onLeave={leave} />
+        <ScoreLobby conn={conn} onToast={setNotice} onLeave={conn.leave} />
       ) : game.phase === "playing" ? (
         // Keyed by round so an open hand picker or confirm sheet can't carry over into the next round.
         <Board key={game.round} conn={conn} onMenu={() => setMenu(true)} />
       ) : (
-        <Podium conn={conn} onHistory={() => setHistory(true)} onUndo={() => setConfirmUndo(true)} onLeave={leave} />
+        <Podium conn={conn} onHistory={() => setHistory(true)} onUndo={() => setConfirmUndo(true)} onLeave={conn.leave} />
       )}
 
       <Sheet open={menu} onClose={() => setMenu(false)} title={`Room ${conn.code}`}>
@@ -66,7 +60,7 @@ export function Scorekeeper({ conn }: { conn: ScoreConnection }) {
               Undo last round
             </Button>
           )}
-          <Button variant="ghost" block className="text-busted" onClick={leave}>
+          <Button variant="ghost" block className="text-busted" onClick={conn.leave}>
             Leave table
           </Button>
         </div>

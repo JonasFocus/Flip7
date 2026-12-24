@@ -1,6 +1,5 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { useState, type CSSProperties } from "react";
 import { Avatar } from "@/components/ui/Avatar";
 import { Button } from "@/components/ui/Button";
@@ -15,8 +14,9 @@ const BIT_COLORS = [1, 3, 5, 7, 8, 9, 10, 12].map((v) => `var(--color-card-${v})
 const STEP: Record<number, string> = { 1: "h-28 landscape:h-14", 2: "h-20 landscape:h-10", 3: "h-14 landscape:h-8" };
 
 export function GameOver({ conn }: { conn: TableConnection }) {
-  const { game, you, isHost } = conn;
-  const router = useRouter();
+  const { you, isHost } = conn;
+  // Everyone who finished, including players who have since left for home.
+  const game = { ...conn.game, players: conn.game.finalPlayers ?? conn.game.players };
   const [sheet, setSheet] = useState(false);
   const [sentSeq, setSentSeq] = useState<number | null>(null);
   const title = useFocusOnShow<HTMLHeadingElement>();
@@ -134,10 +134,7 @@ export function GameOver({ conn }: { conn: TableConnection }) {
             <Button
               variant="ghost"
               block
-              onClick={() => {
-                conn.leave();
-                router.push("/");
-              }}
+              onClick={conn.leave}
             >
               Home
             </Button>
@@ -177,9 +174,11 @@ function Step({ p, seat, rank, you, delay }: { p: Player; seat: number; rank: nu
 function LastRound({ p }: { p: Player }) {
   const last = p.roundHistory.at(-1);
   if (last === undefined) return null;
+  // A game ended mid-round leaves that unscored round's status behind, so points on the board rule out a bust.
+  const busted = p.status === "busted" && last === 0;
   return (
-    <span className={cx("block text-xs tabular-nums", p.status === "busted" ? "text-busted" : "text-muted")}>
-      {p.status === "busted" ? "Bust" : `+${last}`} last round
+    <span className={cx("block text-xs tabular-nums", busted ? "text-busted" : "text-muted")}>
+      {busted ? "Bust" : `+${last}`} last round
     </span>
   );
 }

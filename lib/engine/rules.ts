@@ -50,6 +50,8 @@ export function removePlayer(state: GameState, id: string, rng: Rng = Math.rando
   const removed = state.players[idx];
   if (!removed) return state;
   const s = structuredClone(state);
+  // The result stands after the game: a winner heading home first must not hand the podium to the runner-up.
+  if (s.phase === "gameOver") s.finalPlayers ??= structuredClone(s.players);
   s.players.splice(idx, 1);
   if (s.balance) delete s.balance[id];
   if (s.recap) delete s.recap[id];
@@ -189,7 +191,7 @@ function handle(c: Ctx, actorId: string, intent: Intent, isHost: boolean): strin
       if (s.phase !== "gameOver") return "The game is not over";
       {
         const players = s.players.map((p): Player => ({ ...p, ready: p.isBot, total: 0, hand: [], status: "waiting", roundHistory: [] }));
-        Object.assign(s, createGame({ goal: s.goal }), { seq: s.seq, players, balance: s.balance, recap: undefined });
+        Object.assign(s, createGame({ goal: s.goal }), { seq: s.seq, players, balance: s.balance, recap: undefined, finalPlayers: undefined });
       }
       return null;
     case "restart":
@@ -200,6 +202,7 @@ function handle(c: Ctx, actorId: string, intent: Intent, isHost: boolean): strin
         p.roundHistory = [];
       }
       s.recap = undefined;
+      s.finalPlayers = undefined;
       s.round = 0;
       s.deck = shuffle(buildDeck(), c.rng);
       s.discard = [];

@@ -53,6 +53,9 @@ const MAX_SOCKETS_PER_IP = 50;
 export const AUTO_PLAY_MS = 30_000;
 // A connected human who sits on a decision this long is played for too (a locked phone often keeps its socket a while).
 export const IDLE_PLAY_MS = 60_000;
+// Once played for, they get this shorter window until they act again, so a phone left on the couch can't cost
+// the table a full minute per decision (a Flip Three alone is three).
+export const IDLE_AGAIN_MS = 15_000;
 
 // The client's id is a secret resume token; everyone else only ever sees this hash of it (and can't forge a bot's "bot-" id).
 export const publicId = (secret: string) => createHash("sha256").update(secret).digest("base64url").slice(0, 22);
@@ -267,6 +270,7 @@ interface LiveRoom {
   disconnectedAt: Map<string, number>; // humans who dropped mid-game; they get auto-played after AUTO_PLAY_MS
   awayStays: Map<string, { round: number; event: GameEvent }>; // auto-stays to replay to that human when they return
   turn: { seq: number; playerId: string; at: number } | null; // virtual: when the awaited player's current decision began
+  idle: Set<string>; // virtual: connected humans the server last had to play for; cleared when they act or rejoin
   kicked: Set<string>; // virtual: removed by the host, rejoin refused. physical: lost their last seat, rejoin as spectator (Late arrival re-seats on purpose)
   phase: string; // last seen game phase, so the activity log can note when a table leaves the lobby
 }
@@ -293,6 +297,7 @@ export interface RunningServer {
 export interface ServerOptions {
   autoPlayMs?: number;
   idlePlayMs?: number;
+  idleAgainMs?: number;
   saveFile?: string; // tables are restored from here on start and written back while running and on close
   saveEveryMs?: number;
   nextRoundMs?: number; // fixed round-over wait instead of the reveal-based one (tests)
@@ -307,6 +312,7 @@ export interface ServerOptions {
 export function startServer(port: number, opts: ServerOptions = {}): Promise<RunningServer> {
   const autoPlayMs = opts.autoPlayMs ?? AUTO_PLAY_MS;
   const idlePlayMs = opts.idlePlayMs ?? IDLE_PLAY_MS;
+  const idleAgainMs = Math.min(opts.idleAgainMs ?? IDLE_AGAIN_MS, idlePlayMs);
   const nextRoundMs = (events: GameEvent[]) => opts.nextRoundMs ?? nextRoundDelayMs(events);
   const maxRooms = opts.maxRooms ?? MAX_ROOMS;
   const createsPerIpPerMin = opts.createsPerIpPerMin ?? CREATES_PER_IP_PER_MIN;
@@ -537,7 +543,8 @@ export function startServer(port: number, opts: ServerOptions = {}): Promise<Run
     live.turn = { seq: room.game.seq, playerId: awaited, at: Date.now() };
   }
 
-  // When the server will act for the awaited human: AUTO_PLAY_MS after they dropped, or IDLE_PLAY_MS into a decision they sit on.
+  // When the server will act for the awaited human: AUTO_PLAY_MS after they dropped, or IDLE_PLAY_MS
+  // into a decision they sit on (IDLE_AGAIN_MS if they already sat out their last one).
   function autoPlayAt(live: LiveRoom): { playerId: string; at: number; idle?: true } | null {
     const { room } = live;
     if (room.mode !== "virtual") return null;
@@ -546,7 +553,7 @@ export function startServer(port: number, opts: ServerOptions = {}): Promise<Run
     if (!awaited || !player || player.isBot) return null;
     const since = live.disconnectedAt.get(awaited);
     const offline = since !== undefined && !isOnline(room.code, awaited) ? since + autoPlayMs : Infinity;
-    const idle = live.turn?.playerId === awaited ? live.turn.at + idlePlayMs : Infinity;
+    const idle = live.turn?.playerId === awaited ? live.turn.at + (live.idle.has(awaited) ? idleAgainMs : idlePlayMs) : Infinity;
     if (offline === Infinity && idle === Infinity) return null;
     return offline <= idle ? { playerId: awaited, at: offline } : { playerId: awaited, at: idle, idle: true };
   }
@@ -581,6 +588,7 @@ export function startServer(port: number, opts: ServerOptions = {}): Promise<Run
         }
         current.game = res.state;
         const events = player.isBot ? res.events : res.events.map((e) => (e.type === "stay" ? { ...e, auto: true as const } : e));
+        if (takeover?.idle) live.idle.add(botId);
         const stay = events.find((e) => e.type === "stay");
         if (stay) live.awayStays.set(botId, { round: current.game.round, event: stay });
         changed(live, events);
@@ -734,7 +742,7 @@ export function startServer(port: number, opts: ServerOptions = {}): Promise<Run
         : mode === "imposter"
           ? { code, mode, hostId: clientId, game: addImposterPlayer(createImposterGame(), { id: clientId, name }) }
           : { code, mode, hostId: clientId, game: addScoreSeat(createScoreGame(), { id: clientId, name, ownerId: clientId }) };
-    const live: LiveRoom = { room, lastActive: Date.now(), creatorId: clientId, botTimer: null, txBotKey: null, nextRound: null, cluesTimer: null, partyTimer: null, disconnectedAt: new Map(), awayStays: new Map(), turn: null, kicked: new Set(), phase: room.game.phase };
+    const live: LiveRoom = { room, lastActive: Date.now(), creatorId: clientId, botTimer: null, txBotKey: null, nextRound: null, cluesTimer: null, partyTimer: null, disconnectedAt: new Map(), awayStays: new Map(), turn: null, idle: new Set(), kicked: new Set(), phase: room.game.phase };
     rooms.set(code, live);
     attach(c, live, clientId, name, "create");
   }
@@ -751,6 +759,7 @@ export function startServer(port: number, opts: ServerOptions = {}): Promise<Run
       if (room.game.players.some((p) => p.id === clientId)) {
         room.game = setConnected(room.game, clientId, true);
         live.disconnectedAt.delete(clientId);
+        live.idle.delete(clientId);
         // Back on their turn: give them a full decision window rather than an instant takeover.
         if (live.turn?.playerId === clientId) live.turn = null;
       } else if (room.game.phase !== "lobby") {
@@ -873,6 +882,7 @@ export function startServer(port: number, opts: ServerOptions = {}): Promise<Run
     switch (msg.t) {
       case "intent": {
         if (live.room.mode !== "virtual") return fail(c, "Not a virtual room");
+        live.idle.delete(c.clientId); // even a tap that lands too late means they're back
         const res = applyIntent(live.room.game, c.clientId, msg.intent, { isHost });
         if (!res.ok) return fail(c, res.error);
         live.room.game = res.state;
@@ -992,6 +1002,7 @@ export function startServer(port: number, opts: ServerOptions = {}): Promise<Run
       disconnectedAt: new Map(),
       awayStays: new Map(saved.awayStays),
       turn: null,
+      idle: new Set(),
       kicked: new Set(saved.kicked),
       phase: saved.phase,
     };

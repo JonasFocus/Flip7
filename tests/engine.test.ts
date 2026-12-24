@@ -13,6 +13,7 @@ import {
   createGame,
   createScoreGame,
   redactGame,
+  removePlayer,
   scoreHand,
   scorePhysical,
   setConnected,
@@ -489,6 +490,18 @@ test("endGame finishes on current totals without scoring the live round, ties sh
   assert.deepEqual(r.players.map((p) => p.total), [40, 40, 10]);
   assert.deepEqual(r.lastEvents, [{ type: "gameOver", winnerIds: ["a", "b"] }]);
   assert.equal(applyIntent(r, "a", { type: "endGame" }, { isHost: true }).ok, false, "already over");
+});
+
+test("the final standings survive the winner leaving, until the next game", () => {
+  const s = rigged({ a: [n(12)], b: [n(5)], c: [] }, [n(1)]);
+  s.players.forEach((p, i) => (p.total = [90, 40, 10][i] ?? 0));
+  const over = act(s, "b", { type: "endGame" }, true);
+  assert.equal(over.finalPlayers, undefined);
+  const left = removePlayer(removePlayer(over, "a"), "c");
+  assert.deepEqual(left.players.map((p) => p.id), ["b"]);
+  assert.deepEqual(left.finalPlayers?.map((p) => [p.id, p.total]), [["a", 90], ["b", 40], ["c", 10]]);
+  assert.equal(act(left, "b", { type: "playAgain" }, true).finalPlayers, undefined);
+  assert.equal(act(removePlayer(over, "a"), "b", { type: "restart" }, true).finalPlayers, undefined);
 });
 
 test("restart and endGame are host only", () => {
