@@ -1,9 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { createGame, createScoreGame } from "../engine/index.ts";
 import type { GameEvent, GameState, Intent, ScoreIntent, ScoreState } from "../engine/types.ts";
-import { createImposterGame } from "../imposter/index.ts";
 import type { ImposterIntent, ImposterState } from "../imposter/types.ts";
 import type { DiceIntent } from "../liarsdice/types.ts";
 import type { PotatoIntent } from "../hotpotato/types.ts";
@@ -482,26 +480,4 @@ export function useRoom(code: string, name: string): RoomConnection {
       leave: c.leave,
     };
   }, [c]);
-}
-
-// Before the first snapshot `game` is an empty placeholder (no players); gate on game.players.length.
-export function useVirtualRoom(code: string, name: string): TableConnection {
-  const c = useRoomSocket(code, name);
-  const [empty] = useState(() => createGame());
-  const game = c.room?.mode === "virtual" ? c.room.game : empty;
-  return useMemo(() => tableOf(c, game), [c, game]);
-}
-
-export function useScoreRoom(code: string, name: string): ScoreConnection {
-  const c = useRoomSocket(code, name);
-  const [empty] = useState(() => createScoreGame());
-  const game = c.room?.mode === "physical" ? c.room.game : empty;
-  return useMemo(() => scoreOf(c, game), [c, game]);
-}
-
-export function useImposterRoom(code: string, name: string): ImposterConnection {
-  const c = useRoomSocket(code, name);
-  const [empty] = useState(() => createImposterGame());
-  const game = c.room?.mode === "imposter" ? c.room.game : empty;
-  return useMemo(() => imposterOf(c, game), [c, game]);
 }

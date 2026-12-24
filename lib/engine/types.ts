@@ -63,6 +63,8 @@ export interface BalanceStats {
 export interface GameState {
   balance?: Record<string, BalanceStats>;
   recap?: Record<string, { gameWins: number; bestWinStreak: number; bestRoundScore: number }>;
+  // gameOver only: everyone who finished, in seat order, once someone has left the final screen (players drops them).
+  finalPlayers?: Player[];
   suggestedTargetId?: string;
   phase: Phase;
   round: number; // 1-based once play starts, 0 in lobby

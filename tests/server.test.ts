@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { WebSocket } from "ws";
-import { awaitingPlayerId } from "../lib/engine/index.ts";
+import { awaitingPlayerId, chooseBotIntent } from "../lib/engine/index.ts";
 import type { Intent } from "../lib/engine/types.ts";
 import { KICKED_MESSAGE, UNKNOWN_GAME_MESSAGE } from "../lib/protocol.ts";
 import type { ClientMessage, Room, ServerMessage } from "../lib/protocol.ts";
@@ -290,6 +290,46 @@ test("auto-plays a connected human who sits on their turn too long", async () =>
     const moved = await a.waitRoom((m) => virtualGame(m.room).seq > game.seq);
     assert.ok(Date.now() - t0 >= 450, "waits out the idle window first");
     if (!game.pending) assert.ok(moved.events.some((e) => e.type === "stay" && e.playerId === awaited && e.auto === true));
+    a.ws.close();
+    b.ws.close();
+  } finally {
+    await fast.close();
+  }
+});
+
+test("a player who sat a decision out gets a shorter clock until they act again", async () => {
+  const fast = await startServer(0, { idlePlayMs: 900, idleAgainMs: 300, nextRoundMs: 50, createsPerIpPerMin: Infinity, joinsPerIpPerMin: Infinity });
+  try {
+    const a = await connect(fast.port);
+    a.send({ t: "create", mode: "virtual", name: "Mom", clientId: "again-a" });
+    const code = (await a.waitRoom(() => true)).room.code;
+    const b = await connect(fast.port);
+    b.send({ t: "join", code, name: "Dad", clientId: "again-b" });
+    await a.waitRoom((m) => virtualGame(m.room).players.length === 2);
+    const act = (id: string, m: RoomMsg) => {
+      const intent = chooseBotIntent(virtualGame(m.room), id);
+      assert.ok(intent);
+      (id === P("again-a") ? a : b).send({ t: "intent", intent });
+    };
+    a.send({ t: "intent", intent: { type: "start" } });
+    const first = await a.waitRoom((m) => m.room.mode === "virtual" && !!m.room.autoPlay);
+    const idler = awaitingPlayerId(virtualGame(first.room));
+    assert.ok(idler);
+    // The idler's next decision after `m`; the other player answers right away so only the idler's clock runs.
+    const nextTurn = async (m: RoomMsg): Promise<RoomMsg> => {
+      const { seq } = virtualGame(m.room);
+      const next = await a.waitRoom(({ room }) => virtualGame(room).seq > seq && awaitingPlayerId(virtualGame(room)) !== null);
+      const id = awaitingPlayerId(virtualGame(next.room));
+      if (!id || id === idler) return next;
+      act(id, next);
+      return nextTurn(next);
+    };
+    const wait = (m: RoomMsg) => (m.room.mode === "virtual" ? (m.room.autoPlay?.inMs ?? 0) : 0);
+    assert.ok(wait(first) > 300, "a first decision gets the full window");
+    const again = await nextTurn(first);
+    assert.ok(wait(again) <= 300, `sat one out, so ${wait(again)}ms should be the short window`);
+    act(idler, again);
+    assert.ok(wait(await nextTurn(again)) > 300, "back to the full window after acting");
     a.ws.close();
     b.ws.close();
   } finally {
